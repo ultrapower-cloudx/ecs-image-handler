@@ -9,6 +9,7 @@ export interface VideoOpts extends IActionOpts {
   f: string; // 指定输出图片的格式, jpg和png
   m: string; // 指定截图模式，不指定则为默认模式，根据时间精确截图。如果指定为fast，则截取该时间点之前的最近的一个关键帧。
   o: string; // 输出格式
+  w?: number; // 指定输出图片的宽度，单位：px。不指定则保持原始宽度，高度按比例缩放。
 }
 
 export class VideoProcessor implements IProcessor {
@@ -70,6 +71,14 @@ export class VideoProcessor implements IProcessor {
             throw new InvalidArgument(`Unkown video snapshot model param: "${v}", must be fast`);
           }
         }
+      } else if (k === 'w') {
+        if (v) {
+          const width = Number(v);
+          if (!Number.isInteger(width) || width <= 0) {
+            throw new InvalidArgument(`Invalid video snapshot width param: "${v}", must be a positive integer`);
+          }
+          opt.w = width;
+        }
       } else {
         throw new InvalidArgument(`Unkown param: "${k}"`);
       }
@@ -95,12 +104,17 @@ export class VideoProcessor implements IProcessor {
         throw new InvalidArgument('Invalid video action name!');
       }
 
-      if (params.length !== 4) {
-        throw new InvalidArgument('Invalid video request! Params .e.g ?x-oss-process=video/snapshot,t_1,f_jpg,m_fast');
+      if (params.length < 3 || params.length > 5) {
+        throw new InvalidArgument('Invalid video request! Params .e.g ?x-oss-process=video/snapshot,t_1,f_jpg,m_fast,w_300');
       }
       const opt = this.validate(params);
       const url = await ctx.bufferStore.url(ctx.uri);
-      const data = await _videoScreenShot('ffmpeg', ['-i', url, '-ss', opt.t.toString(), '-vframes', '1', '-c:v', opt.f, '-f', 'image2pipe', '-']);
+      const args = ['-i', url, '-ss', opt.t.toString(), '-vframes', '1'];
+      if (opt.w) {
+        args.push('-vf', `scale=${opt.w}:-1`);
+      }
+      args.push('-c:v', opt.f, '-f', 'image2pipe', '-');
+      const data = await _videoScreenShot('ffmpeg', args);
       return { data: data, type: opt.o };
     } else {
       return { data: '{}', type: 'application/json' };

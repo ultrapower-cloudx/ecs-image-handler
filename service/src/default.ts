@@ -42,26 +42,6 @@ export function bufferStore(p?: string): IBufferStore {
   }
 }
 
-// Get a map of all configured S3 bucket stores
-export function getBufferStores(): Map<string, IBufferStore> {
-  const stores = new Map<string, IBufferStore>();
-  
-  if (config.isProd) {
-    // Add all configured buckets to the map
-    for (const bucket of config.srcBuckets) {
-      stores.set(bucket, new S3Store(bucket));
-    }
-    console.log(`Initialized ${stores.size} S3 bucket stores: ${Array.from(stores.keys()).join(', ')}`);
-  } else {
-    // For local development, use a single local store
-    const localPath = path.join(__dirname, '../test/fixtures');
-    stores.set('default', new LocalStore(localPath));
-    console.log(`use ${LocalStore.name} file://${localPath}`);
-  }
-  
-  return stores;
-}
-
 export function kvstore(): IKVStore {
   if (config.isProd) {
     console.log(`use ${DynamoDBStore.name}`);
@@ -72,8 +52,30 @@ export function kvstore(): IKVStore {
   }
 }
 
+/**
+ * Decode a URI-encoded object key (e.g. Chinese filenames encoded by the
+ * browser/client as `%E5%8B%8B...`). Koa's `ctx.path` is never decoded by
+ * the framework itself (see koa/parseurl), so this must be done explicitly
+ * before using the key as an S3 object Key.
+ *
+ * Decoding is safe to apply even when the input is already plain text
+ * (e.g. `ctx.path` assigned directly from a POST JSON body's `sourceObject`
+ * field): `decodeURIComponent` is idempotent for strings without `%XX`
+ * sequences. We only guard against `URIError` thrown by malformed percent
+ * sequences (e.g. a literal, un-encoded `%` in the path), in which case we
+ * fall back to the original string instead of failing the whole request.
+ */
+function decodeUriSafely(uri: string): string {
+  try {
+    return decodeURIComponent(uri);
+  } catch (e) {
+    return uri;
+  }
+}
+
 export function parseRequest(uri: string, query: ParsedUrlQuery): { uri: string; actions: string[] } {
   uri = uri.replace(/^\//, ''); // trim leading slash "/"
+  uri = decodeUriSafely(uri); // support non-ASCII (e.g. Chinese) object keys
   const parts = uri.split(/@?!/, 2);
   if (parts.length === 1) {
     const x_oss_process = (query['x-oss-process'] as string) ?? '';
